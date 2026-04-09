@@ -1,0 +1,87 @@
+{
+  "description": "SQLite schema proposal for the Project Management Kanban MVP.",
+  "metadata": {
+    "version": "2024-03-25",
+    "author": "PM Assistant",
+    "notes": [
+      "One board per user; conversations attached to boards.",
+      "All UUIDs are stored as TEXT for compatibility with SQLite.",
+      "Timestamps use ISO 8601 strings."
+    ]
+  },
+  "tables": [
+    {
+      "name": "users",
+      "purpose": "Track authentication and future user metadata.",
+      "columns": [
+        { "name": "id", "type": "TEXT", "constraints": "PRIMARY KEY" },
+        { "name": "username", "type": "TEXT", "constraints": "UNIQUE NOT NULL" },
+        { "name": "password_hash", "type": "TEXT", "constraints": "NOT NULL" },
+        { "name": "created_at", "type": "TEXT", "constraints": "NOT NULL" }
+      ]
+    },
+    {
+      "name": "boards",
+      "purpose": "Holds the single Kanban board state per user.",
+      "columns": [
+        { "name": "id", "type": "TEXT", "constraints": "PRIMARY KEY" },
+        { "name": "user_id", "type": "TEXT", "constraints": "NOT NULL REFERENCES users(id)" },
+        { "name": "title", "type": "TEXT", "constraints": "NOT NULL" },
+        { "name": "created_at", "type": "TEXT", "constraints": "NOT NULL" },
+        { "name": "updated_at", "type": "TEXT", "constraints": "NOT NULL" }
+      ]
+    },
+    {
+      "name": "columns",
+      "purpose": "Board column metadata, including ordering and titles.",
+      "columns": [
+        { "name": "id", "type": "TEXT", "constraints": "PRIMARY KEY" },
+        { "name": "board_id", "type": "TEXT", "constraints": "NOT NULL REFERENCES boards(id)" },
+        { "name": "title", "type": "TEXT", "constraints": "NOT NULL" },
+        { "name": "position", "type": "INTEGER", "constraints": "NOT NULL DEFAULT 0" }
+      ]
+    },
+    {
+      "name": "cards",
+      "purpose": "Kanban cards grouped by column with positions.",
+      "columns": [
+        { "name": "id", "type": "TEXT", "constraints": "PRIMARY KEY" },
+        { "name": "column_id", "type": "TEXT", "constraints": "NOT NULL REFERENCES columns(id)" },
+        { "name": "title", "type": "TEXT", "constraints": "NOT NULL" },
+        { "name": "details", "type": "TEXT", "constraints": "NOT NULL DEFAULT ''" },
+        { "name": "position", "type": "INTEGER", "constraints": "NOT NULL DEFAULT 0" },
+        { "name": "created_at", "type": "TEXT", "constraints": "NOT NULL" },
+        { "name": "updated_at", "type": "TEXT", "constraints": "NOT NULL" }
+      ]
+    },
+    {
+      "name": "ai_conversations",
+      "purpose": "Stores conversation history for AI-assisted edits.",
+      "columns": [
+        { "name": "id", "type": "TEXT", "constraints": "PRIMARY KEY" },
+        { "name": "board_id", "type": "TEXT", "constraints": "NOT NULL REFERENCES boards(id)" },
+        { "name": "message", "type": "TEXT", "constraints": "NOT NULL" },
+        { "name": "role", "type": "TEXT", "constraints": "NOT NULL" },
+        { "name": "created_at", "type": "TEXT", "constraints": "NOT NULL" }
+      ]
+    }
+  ],
+  "indexes": [
+    { "table": "cards", "columns": ["column_id", "position"] },
+    { "table": "columns", "columns": ["board_id", "position"] },
+    { "table": "ai_conversations", "columns": ["board_id", "created_at"] }
+  ],
+  "example_data": {
+    "users": [
+      { "id": "user-1", "username": "user", "password_hash": "<placeholder>", "created_at": "2026-03-25T12:00:00Z" }
+    ],
+    "boards": [
+      { "id": "board-1", "user_id": "user-1", "title": "Default Board", "created_at": "2026-03-25T12:00:00Z", "updated_at": "2026-03-25T12:00:00Z" }
+    ]
+  },
+  "notes": [
+    "The schema is intentionally minimal: onboarding credentials can be validated against the single seeded user.",
+    "Positions are integers to ease order updates without reshuffling entire columns.",
+    "Conversation history helps replay AI suggestions alongside Kanban state."
+  ]
+}

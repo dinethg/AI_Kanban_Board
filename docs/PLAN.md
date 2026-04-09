@@ -48,7 +48,7 @@
 - **Tests**
   - Outline schema validation steps (e.g., create sample INSERT fixtures or JSON dumps to confirm coverage) before implementation.
 - **Success**
-  - Schema documentation exists, is referenced from this plan, and you’ve approved it before coding.
+  - Schema documentation exists at `docs/kanban-schema.json`, is referenced from this plan, and you’ve approved it before coding.
 
 ## Part 6: Backend
 - **Checklist**
