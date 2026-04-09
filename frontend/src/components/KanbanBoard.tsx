@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -15,8 +15,28 @@ import { KanbanColumn } from "@/components/KanbanColumn";
 import { KanbanCardPreview } from "@/components/KanbanCardPreview";
 import { createId, initialData, moveCard, type BoardData } from "@/lib/kanban";
 
+const hasLocalStorageSupport = () =>
+  typeof window !== "undefined" &&
+  typeof window.localStorage !== "undefined" &&
+  typeof window.localStorage.getItem === "function";
+
 export const KanbanBoard = () => {
-  const [board, setBoard] = useState<BoardData>(() => initialData);
+  const [board, setBoard] = useState<BoardData>(() => {
+    if (!hasLocalStorageSupport()) {
+      return initialData;
+    }
+
+    const saved = window.localStorage.getItem("kanban-board");
+    if (!saved) {
+      return initialData;
+    }
+
+    try {
+      return JSON.parse(saved) as BoardData;
+    } catch {
+      return initialData;
+    }
+  });
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
 
   const sensors = useSensors(
@@ -88,6 +108,14 @@ export const KanbanBoard = () => {
       };
     });
   };
+
+  useEffect(() => {
+    if (!hasLocalStorageSupport()) {
+      return;
+    }
+
+    window.localStorage.setItem("kanban-board", JSON.stringify(board));
+  }, [board]);
 
   const activeCard = activeCardId ? cardsById[activeCardId] : null;
 
