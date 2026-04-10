@@ -1,17 +1,28 @@
 from contextlib import contextmanager
+import json
+import logging
 import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
+from uuid import uuid4
 
+import httpx
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+ROOT_DIR = BASE_DIR.parent
+load_dotenv(ROOT_DIR / ".env")
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+AI_TEST_PROMPT = "What is 2+2?"
 STATIC_DIR = BASE_DIR / "static"
 DB_PATH = Path(os.getenv("KANBAN_DB", BASE_DIR / "data" / "kanban.db"))
+logger = logging.getLogger(__name__)
 
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
@@ -198,6 +209,144 @@ def build_board_response(conn: sqlite3.Connection) -> Dict:
     return {"id": board_id, "columns": column_payloads}
 
 
+async def _call_openrouter(payload: Dict[str, Any]) -> Dict[str, Any]:
+    headers = {
+        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    async with httpx.AsyncClient(timeout=10) as client:
+        response = await client.post(OPENROUTER_URL, json=payload, headers=headers)
+        response.raise_for_status()
+        return response.json()
+
+
+def _log_ai_conversation(conn: sqlite3.Connection, board_id: str, role: str, message: str) -> None:
+    conn.execute(
+        "INSERT INTO ai_conversations (id, board_id, message, role, created_at) VALUES (?, ?, ?, ?, ?)",
+        (str(uuid4()), board_id, message, role, _now_iso()),
+    )
+
+
+def _load_conversation_history(conn: sqlite3.Connection, board_id: str) -> List[Dict[str, str]]:
+    rows = conn.execute(
+        "SELECT role, message FROM ai_conversations WHERE board_id = ? ORDER BY created_at",
+        (board_id,),
+    ).fetchall()
+    return [{"role": row["role"], "content": row["message"]} for row in rows]
+
+
+def _build_structured_openrouter_payload(
+    board: Dict[str, Any], history: List[Dict[str, str]], prompt: str
+) -> Dict[str, Any]:
+    system_message = {
+        "role": "system",
+        "content": (
+            "You are a structured Kanban assistant. Always reply with JSON containing `text` plus "
+            "`kanban_updates` (optional). `kanban_updates` supports `cards` and `columns` lists where each "
+            "entry includes an `id` plus any fields to change."
+        ),
+    }
+    user_content = json.dumps(
+        {
+            "prompt": prompt,
+            "board_state": board,
+        },
+        indent=2,
+    )
+    messages = [system_message] + history + [{"role": "user", "content": user_content}]
+    return {"model": "openai/gpt-oss-120b", "messages": messages, "temperature": 0.2}
+
+
+def _extract_json_payload(text: str) -> Optional[Dict[str, Any]]:
+    trimmed = text.strip()
+    if not trimmed:
+        return None
+    start = trimmed.find("{")
+    end = trimmed.rfind("}")
+    if start == -1 or end == -1 or end < start:
+        return None
+    candidate = trimmed[start : end + 1]
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        return None
+
+
+def _parse_structured_response(content: str) -> Tuple[str, Dict[str, Any]]:
+    json_payload = _extract_json_payload(content)
+    if json_payload:
+        text = str(json_payload.get("text") or json_payload.get("response_text") or content.strip())
+        updates = json_payload.get("kanban_updates") or {}
+    else:
+        text = content.strip()
+        updates = {}
+    return text, updates
+
+
+def _apply_kanban_updates(conn: sqlite3.Connection, updates: Dict[str, Any]) -> List[Dict[str, str]]:
+    applied: List[Dict[str, str]] = []
+    for card_spec in updates.get("cards", []):
+        card_id = _apply_card_update(conn, card_spec)
+        if card_id:
+            applied.append({"type": "card", "id": card_id})
+    for column_spec in updates.get("columns", []):
+        column_id = _apply_column_update(conn, column_spec)
+        if column_id:
+            applied.append({"type": "column", "id": column_id})
+    return applied
+
+
+def _apply_card_update(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Optional[str]:
+    card_id = spec.get("id")
+    if not card_id:
+        logger.warning("Structured update skipped because card id is missing")
+        return None
+    row = conn.execute("SELECT column_id FROM cards WHERE id = ?", (card_id,)).fetchone()
+    if not row:
+        logger.warning("Structured update referenced unknown card %s", card_id)
+        return None
+    updates: List[str] = []
+    params: List[Any] = []
+    for field in ("title", "details", "column_id", "position"):
+        if field in spec and spec[field] is not None:
+            updates.append(f"{field} = ?")
+            params.append(spec[field])
+    if not updates:
+        return None
+    now = _now_iso()
+    updates.append("updated_at = ?")
+    params.append(now)
+    params.append(card_id)
+    conn.execute(f"UPDATE cards SET {', '.join(updates)} WHERE id = ?", tuple(params))
+    target_column = spec.get("column_id") or row["column_id"]
+    normalize_positions(conn, target_column)
+    if spec.get("column_id") and spec["column_id"] != row["column_id"]:
+        normalize_positions(conn, row["column_id"])
+    return card_id
+
+
+def _apply_column_update(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Optional[str]:
+    column_id = spec.get("id")
+    if not column_id:
+        logger.warning("Structured update skipped because column id is missing")
+        return None
+    row = conn.execute("SELECT id FROM columns WHERE id = ?", (column_id,)).fetchone()
+    if not row:
+        logger.warning("Structured update referenced unknown column %s", column_id)
+        return None
+    updates: List[str] = []
+    params: List[Any] = []
+    for field in ("title", "position"):
+        if field in spec and spec[field] is not None:
+            updates.append(f"{field} = ?")
+            params.append(spec[field])
+    if not updates:
+        return None
+    params.append(column_id)
+    conn.execute(f"UPDATE columns SET {', '.join(updates)} WHERE id = ?", tuple(params))
+    return column_id
+
+
 @app.on_event("startup")
 def on_startup():
     with get_db_connection() as conn:
@@ -221,6 +370,10 @@ class CardUpdate(BaseModel):
 class ColumnUpdate(BaseModel):
     title: Optional[str] = None
     position: Optional[int] = None
+
+
+class StructuredAIRequest(BaseModel):
+    prompt: str
 
 
 @app.get("/hello")
@@ -341,7 +494,88 @@ with get_db_connection() as conn:
     ensure_schema(conn)
     initialize_default_data(conn)
 
-app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="frontend")
+
+@app.get("/ai/test")
+async def ai_test():
+    if not OPENROUTER_API_KEY:
+        raise HTTPException(status_code=500, detail="OpenRouter API key is not configured")
+    payload = {
+        "model": "openai/gpt-oss-120b",
+        "messages": [{"role": "user", "content": AI_TEST_PROMPT}],
+        "temperature": 0,
+    }
+    try:
+        response_data = await _call_openrouter(payload)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail="OpenRouter rejected the request") from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=502, detail="Failed to reach OpenRouter") from exc
+
+    choices = response_data.get("choices") or []
+    answer = None
+    if choices:
+        message = choices[0].get("message")
+        if isinstance(message, dict):
+            content = message.get("content")
+            if isinstance(content, str):
+                answer = content.strip()
+
+    return {
+        "query": AI_TEST_PROMPT,
+        "answer": answer,
+        "openrouter_response": response_data,
+    }
+
+
+@app.post("/ai/structured")
+async def ai_structured(payload: StructuredAIRequest):
+    if not OPENROUTER_API_KEY:
+        raise HTTPException(status_code=500, detail="OpenRouter API key is not configured")
+
+    with get_db_connection() as conn:
+        board = build_board_response(conn)
+        board_id = board["id"]
+        conversation_history = _load_conversation_history(conn, board_id)
+        _log_ai_conversation(conn, board_id, "user", payload.prompt)
+
+    request_payload = _build_structured_openrouter_payload(board, conversation_history, payload.prompt)
+
+    try:
+        response_data = await _call_openrouter(request_payload)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail="OpenRouter rejected the request") from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=502, detail="Failed to reach OpenRouter") from exc
+
+    choices = response_data.get("choices") or []
+    if not choices:
+        raise HTTPException(status_code=502, detail="OpenRouter returned no choices")
+
+    ai_message = choices[0].get("message")
+    answer_content = ""
+    if isinstance(ai_message, dict):
+        content = ai_message.get("content")
+        if isinstance(content, str):
+            answer_content = content
+    response_text, updates = _parse_structured_response(answer_content)
+
+    applied_updates: List[Dict[str, str]] = []
+    with get_db_connection() as conn:
+        if updates:
+            applied_updates = _apply_kanban_updates(conn, updates)
+            if applied_updates:
+                logger.info("Structured AI applied %d updates", len(applied_updates))
+        _log_ai_conversation(conn, board_id, "assistant", response_text)
+        updated_board = build_board_response(conn)
+
+    return {
+        "query": payload.prompt,
+        "response_text": response_text,
+        "kanban_updates": updates,
+        "applied_updates": applied_updates,
+        "board": updated_board,
+        "openrouter_response": response_data,
+    }
 
 
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="frontend")
