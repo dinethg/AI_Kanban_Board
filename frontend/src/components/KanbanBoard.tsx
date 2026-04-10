@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -15,29 +15,47 @@ import { KanbanColumn } from "@/components/KanbanColumn";
 import { KanbanCardPreview } from "@/components/KanbanCardPreview";
 import { createId, initialData, moveCard, type BoardData } from "@/lib/kanban";
 
-const hasLocalStorageSupport = () =>
-  typeof window !== "undefined" &&
-  typeof window.localStorage !== "undefined" &&
-  typeof window.localStorage.getItem === "function";
+type ApiCard = {
+  id: string;
+  title: string;
+  details: string;
+  position: number;
+};
+
+type ApiColumn = {
+  id: string;
+  title: string;
+  position: number;
+  cards: ApiCard[];
+};
+
+type ApiBoard = {
+  id: string;
+  columns: ApiColumn[];
+};
+
+const mapApiBoard = (payload: ApiBoard): BoardData => {
+  const cards: Record<string, BoardData["cards"][string]> = {};
+  const columns = payload.columns.map((column) => {
+    const cardIds = column.cards.map((card) => {
+      cards[card.id] = { id: card.id, title: card.title, details: card.details };
+      return card.id;
+    });
+    return {
+      id: column.id,
+      title: column.title,
+      cardIds,
+    };
+  });
+
+  return { columns, cards };
+};
 
 export const KanbanBoard = () => {
-  const [board, setBoard] = useState<BoardData>(() => {
-    if (!hasLocalStorageSupport()) {
-      return initialData;
-    }
-
-    const saved = window.localStorage.getItem("kanban-board");
-    if (!saved) {
-      return initialData;
-    }
-
-    try {
-      return JSON.parse(saved) as BoardData;
-    } catch {
-      return initialData;
-    }
-  });
+  const [board, setBoard] = useState<BoardData>(initialData);
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
+  const [isBoardLoading, setIsBoardLoading] = useState(true);
+  const [boardError, setBoardError] = useState<string | null>(null);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -51,7 +69,7 @@ export const KanbanBoard = () => {
     setActiveCardId(event.active.id as string);
   };
 
-  const handleDragEnd = (event: DragEndEvent) => {
+  const handleDragEnd = async (event: DragEndEvent) => {
     const { active, over } = event;
     setActiveCardId(null);
 
@@ -59,22 +77,59 @@ export const KanbanBoard = () => {
       return;
     }
 
-    setBoard((prev) => ({
-      ...prev,
-      columns: moveCard(prev.columns, active.id as string, over.id as string),
-    }));
+    const activeId = active.id as string;
+    const nextColumns = moveCard(board.columns, activeId, over.id as string);
+    setBoard((prev) => ({ ...prev, columns: nextColumns }));
+
+    const targetColumn = nextColumns.find((column) =>
+      column.cardIds.includes(activeId)
+    );
+    const targetColumnId = targetColumn?.id;
+    const position = targetColumn
+      ? targetColumn.cardIds.indexOf(activeId)
+      : 0;
+
+    if (!targetColumnId) {
+      return;
+    }
+
+    try {
+      await fetch(`/kanban/cards/${activeId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ column_id: targetColumnId, position }),
+      });
+    } catch (error) {
+      console.error("Failed to sync card move", error);
+      setBoard(initialData);
+    }
   };
 
-  const handleRenameColumn = (columnId: string, title: string) => {
+  const handleRenameColumn = async (columnId: string, title: string) => {
     setBoard((prev) => ({
       ...prev,
       columns: prev.columns.map((column) =>
         column.id === columnId ? { ...column, title } : column
       ),
     }));
+
+    try {
+      await fetch(`/kanban/columns/${columnId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+    } catch (error) {
+      console.error("Failed to rename column", error);
+      setBoardError("Unable to save the column title.");
+    }
   };
 
-  const handleAddCard = (columnId: string, title: string, details: string) => {
+  const handleAddCard = async (
+    columnId: string,
+    title: string,
+    details: string
+  ) => {
     const id = createId("card");
     setBoard((prev) => ({
       ...prev,
@@ -88,34 +143,74 @@ export const KanbanBoard = () => {
           : column
       ),
     }));
+
+    try {
+      await fetch("/kanban/cards", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          column_id: columnId,
+          title,
+          details: details || "No details yet.",
+        }),
+      });
+    } catch (error) {
+      console.error("Failed to persist card", error);
+      setBoard((prev) => prev);
+      setBoardError("Unable to save the new card.");
+    }
   };
 
-  const handleDeleteCard = (columnId: string, cardId: string) => {
-    setBoard((prev) => {
-      return {
-        ...prev,
-        cards: Object.fromEntries(
-          Object.entries(prev.cards).filter(([id]) => id !== cardId)
-        ),
-        columns: prev.columns.map((column) =>
-          column.id === columnId
-            ? {
-                ...column,
-                cardIds: column.cardIds.filter((id) => id !== cardId),
-              }
-            : column
-        ),
-      };
-    });
+  const handleDeleteCard = async (columnId: string, cardId: string) => {
+    setBoard((prev) => ({
+      ...prev,
+      cards: Object.fromEntries(
+        Object.entries(prev.cards).filter(([id]) => id !== cardId)
+      ),
+      columns: prev.columns.map((column) =>
+        column.id === columnId
+          ? {
+              ...column,
+              cardIds: column.cardIds.filter((id) => id !== cardId),
+            }
+          : column
+      ),
+    }));
+
+    try {
+      await fetch(`/kanban/cards/${cardId}`, {
+        method: "DELETE",
+      });
+    } catch (error) {
+      console.error("Failed to remove card", error);
+      setBoardError("Unable to delete the card.");
+    }
   };
 
-  useEffect(() => {
-    if (!hasLocalStorageSupport()) {
+  const fetchBoard = useCallback(async () => {
+    if (typeof window === "undefined") {
+      setIsBoardLoading(false);
       return;
     }
 
-    window.localStorage.setItem("kanban-board", JSON.stringify(board));
-  }, [board]);
+    try {
+      const response = await fetch("/kanban");
+      if (!response.ok) {
+        throw new Error("Unreadable board");
+      }
+      const payload = (await response.json()) as ApiBoard;
+      setBoard(mapApiBoard(payload));
+    } catch (error) {
+      console.error("Unable to load board", error);
+      setBoardError("Unable to load the Kanban board.");
+    } finally {
+      setIsBoardLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchBoard();
+  }, [fetchBoard]);
 
   const activeCard = activeCardId ? cardsById[activeCardId] : null;
 
@@ -160,6 +255,16 @@ export const KanbanBoard = () => {
             ))}
           </div>
         </header>
+        {boardError && (
+          <div className="mx-6 rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-semibold uppercase tracking-[0.2em] text-red-600">
+            {boardError}
+          </div>
+        )}
+        {isBoardLoading && (
+          <p className="mx-6 text-xs font-semibold uppercase tracking-[0.2em] text-[var(--gray-text)]">
+            Loading board…
+          </p>
+        )}
 
         <DndContext
           sensors={sensors}

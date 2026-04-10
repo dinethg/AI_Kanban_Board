@@ -6,7 +6,7 @@
 
 ### Structure
 - `src/app/page.tsx`: App router entry that currently mounts `<KanbanBoard />` and will later gate the board behind the hardcoded `user`/`password` flow.
-- `src/components/KanbanBoard.tsx`: Orchestrates DnD (`@dnd-kit/core`, `@dnd-kit/sortable`), column rendering, drag overlays, and card actions. It delegates to:
+- `src/components/KanbanBoard.tsx`: Orchestrates DnD (`@dnd-kit/core`, `@dnd-kit/sortable`), column rendering, drag overlays, and card actions. It calls `/kanban` to hydrate the board and posts/paches card/column changes through the backend REST endpoints. It delegates to:
   - `KanbanColumn.tsx` for each column’s header, rename input, and card container (using `SortableContext`).
   - `KanbanCard.tsx` for individual card display/removal controls.
   - `KanbanCardPreview.tsx` for the drag overlay preview.
@@ -25,7 +25,7 @@
 - `tsconfig.json`: Declares `@/*` path aliases shared with backend.
 
 ### Tests & Quality
-- Unit tests (`npm run test:unit`) validate `moveCard`/helper behavior.
+- Unit tests (`npm run test:unit`) validate `moveCard`/helper behavior and `KanbanBoard` now mocks fetch (`vitest` global) while exercising rename, add, and delete flows.
 - Playwright suite (`npm run test:e2e`) ensures the board can be manipulated end-to-end.
 - Linting (`npm run lint`) uses the Next.js ESLint preset defined in `eslint.config.mjs`.
 

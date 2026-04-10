@@ -65,10 +65,11 @@
   - Replace the in-memory Kanban state with API calls (using helpers in `frontend/src/lib/kanban.ts`) that pass auth metadata from Part 4.
   - Detail how create/update/delete actions propagate to the backend and how the UI updates after persistence.
   - Reference where these integrations live (components/services) in `frontend/AGENTS.md`.
+  - Describe each endpoint (`GET /kanban`, `/kanban/cards`, `/kanban/columns`) the frontend now calls and how the UI consumes the responses.
 - **Tests**
   - Outline integration tests (Playwright or React Testing Library + `msw`) covering CRUD flows hitting the backend and verifying UI updates.
 - **Success**
-  - Frontend reflects persisted state, integration tests exist in the plan, and API interactions are documented.
+  - Frontend reflects persisted state via the new API calls, the endpoints are documented in `frontend/AGENTS.md`, and mocks/tests cover the mapped flows.
 
 ## Part 8: AI Connectivity
 - **Checklist**
