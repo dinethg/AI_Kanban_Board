@@ -8,5 +8,5 @@ cd "$REPO_ROOT"
 
 docker build -t pm-app .
 docker rm -f pm-app >/dev/null 2>&1 || true
-docker run -d --name pm-app -p 8000:8000 pm-app
+docker run -d --name pm-app -p 8000:8000 --env-file "$REPO_ROOT/.env" pm-app
 echo "Container pm-app is running on http://localhost:8000"

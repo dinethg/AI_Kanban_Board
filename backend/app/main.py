@@ -236,7 +236,10 @@ def _load_conversation_history(conn: sqlite3.Connection, board_id: str) -> List[
 
 
 def _build_structured_openrouter_payload(
-    board: Dict[str, Any], history: List[Dict[str, str]], prompt: str
+    board: Dict[str, Any],
+    history: List[Dict[str, str]],
+    prompt: str,
+    board_override: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     system_message = {
         "role": "system",
@@ -246,10 +249,11 @@ def _build_structured_openrouter_payload(
             "entry includes an `id` plus any fields to change."
         ),
     }
+    board_snapshot = board_override or board
     user_content = json.dumps(
         {
             "prompt": prompt,
-            "board_state": board,
+            "board_state": board_snapshot,
         },
         indent=2,
     )
@@ -372,8 +376,28 @@ class ColumnUpdate(BaseModel):
     position: Optional[int] = None
 
 
+class AIKanbanCard(BaseModel):
+    id: str
+    title: str
+    details: str
+    position: int
+
+
+class AIKanbanColumn(BaseModel):
+    id: str
+    title: str
+    position: int
+    cards: List[AIKanbanCard]
+
+
+class AIKanbanBoard(BaseModel):
+    id: str
+    columns: List[AIKanbanColumn]
+
+
 class StructuredAIRequest(BaseModel):
     prompt: str
+    board_state: Optional[AIKanbanBoard] = None
 
 
 @app.get("/hello")
@@ -538,7 +562,12 @@ async def ai_structured(payload: StructuredAIRequest):
         conversation_history = _load_conversation_history(conn, board_id)
         _log_ai_conversation(conn, board_id, "user", payload.prompt)
 
-    request_payload = _build_structured_openrouter_payload(board, conversation_history, payload.prompt)
+    request_payload = _build_structured_openrouter_payload(
+        board,
+        conversation_history,
+        payload.prompt,
+        payload.board_state.dict() if payload.board_state else None,
+    )
 
     try:
         response_data = await _call_openrouter(request_payload)

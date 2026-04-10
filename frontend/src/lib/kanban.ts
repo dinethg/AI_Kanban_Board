@@ -15,6 +15,25 @@ export type BoardData = {
   cards: Record<string, Card>;
 };
 
+export type ApiCard = {
+  id: string;
+  title: string;
+  details: string;
+  position: number;
+};
+
+export type ApiColumn = {
+  id: string;
+  title: string;
+  position: number;
+  cards: ApiCard[];
+};
+
+export type ApiBoard = {
+  id: string;
+  columns: ApiColumn[];
+};
+
 export const initialData: BoardData = {
   columns: [
     { id: "col-backlog", title: "Backlog", cardIds: ["card-1", "card-2"] },
@@ -70,6 +89,43 @@ export const initialData: BoardData = {
     },
   },
 };
+
+export const mapApiBoardToBoardData = (payload: ApiBoard): BoardData => {
+  const cards: Record<string, Card> = {};
+  const columns = payload.columns.map((column) => {
+    const cardIds = column.cards.map((card) => {
+      cards[card.id] = { id: card.id, title: card.title, details: card.details };
+      return card.id;
+    });
+    return {
+      id: column.id,
+      title: column.title,
+      cardIds,
+    };
+  });
+  return { columns, cards };
+};
+
+export const mapBoardDataToApiBoard = (
+  boardId: string | null | undefined,
+  board: BoardData
+): ApiBoard => ({
+  id: boardId ?? "board-1",
+  columns: board.columns.map((column, columnIndex) => ({
+    id: column.id,
+    title: column.title,
+    position: columnIndex,
+    cards: column.cardIds.map((cardId, cardIndex) => {
+      const card = board.cards[cardId];
+      return {
+        id: card?.id ?? cardId,
+        title: card?.title ?? "",
+        details: card?.details ?? "",
+        position: cardIndex,
+      };
+    }),
+  })),
+});
 
 const isColumnId = (columns: Column[], id: string) =>
   columns.some((column) => column.id === id);

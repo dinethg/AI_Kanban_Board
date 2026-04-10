@@ -11,48 +11,21 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
+import { AIChatSidebar } from "@/components/AIChatSidebar";
 import { KanbanColumn } from "@/components/KanbanColumn";
 import { KanbanCardPreview } from "@/components/KanbanCardPreview";
-import { createId, initialData, moveCard, type BoardData } from "@/lib/kanban";
-
-type ApiCard = {
-  id: string;
-  title: string;
-  details: string;
-  position: number;
-};
-
-type ApiColumn = {
-  id: string;
-  title: string;
-  position: number;
-  cards: ApiCard[];
-};
-
-type ApiBoard = {
-  id: string;
-  columns: ApiColumn[];
-};
-
-const mapApiBoard = (payload: ApiBoard): BoardData => {
-  const cards: Record<string, BoardData["cards"][string]> = {};
-  const columns = payload.columns.map((column) => {
-    const cardIds = column.cards.map((card) => {
-      cards[card.id] = { id: card.id, title: card.title, details: card.details };
-      return card.id;
-    });
-    return {
-      id: column.id,
-      title: column.title,
-      cardIds,
-    };
-  });
-
-  return { columns, cards };
-};
+import {
+  ApiBoard,
+  createId,
+  initialData,
+  mapApiBoardToBoardData,
+  moveCard,
+  type BoardData,
+} from "@/lib/kanban";
 
 export const KanbanBoard = () => {
   const [board, setBoard] = useState<BoardData>(initialData);
+  const [boardId, setBoardId] = useState<string | null>(null);
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
   const [isBoardLoading, setIsBoardLoading] = useState(true);
   const [boardError, setBoardError] = useState<string | null>(null);
@@ -199,7 +172,8 @@ export const KanbanBoard = () => {
         throw new Error("Unreadable board");
       }
       const payload = (await response.json()) as ApiBoard;
-      setBoard(mapApiBoard(payload));
+      setBoardId(payload.id);
+      setBoard(mapApiBoardToBoardData(payload));
     } catch (error) {
       console.error("Unable to load board", error);
       setBoardError("Unable to load the Kanban board.");
@@ -211,6 +185,11 @@ export const KanbanBoard = () => {
   useEffect(() => {
     fetchBoard();
   }, [fetchBoard]);
+
+  const handleBoardRefresh = useCallback((apiBoard: ApiBoard) => {
+    setBoardId(apiBoard.id);
+    setBoard(mapApiBoardToBoardData(apiBoard));
+  }, []);
 
   const activeCard = activeCardId ? cardsById[activeCardId] : null;
 
@@ -266,32 +245,42 @@ export const KanbanBoard = () => {
           </p>
         )}
 
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCorners}
-          onDragStart={handleDragStart}
-          onDragEnd={handleDragEnd}
-        >
-          <section className="grid gap-6 lg:grid-cols-5">
-            {board.columns.map((column) => (
-              <KanbanColumn
-                key={column.id}
-                column={column}
-                cards={column.cardIds.map((cardId) => board.cards[cardId])}
-                onRename={handleRenameColumn}
-                onAddCard={handleAddCard}
-                onDeleteCard={handleDeleteCard}
-              />
-            ))}
-          </section>
-          <DragOverlay>
-            {activeCard ? (
-              <div className="w-[260px]">
-                <KanbanCardPreview card={activeCard} />
-              </div>
-            ) : null}
-          </DragOverlay>
-        </DndContext>
+        <div className="flex flex-col gap-6 lg:flex-row">
+          <div className="flex-1">
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCorners}
+              onDragStart={handleDragStart}
+              onDragEnd={handleDragEnd}
+            >
+              <section className="grid gap-6 lg:grid-cols-5">
+                {board.columns.map((column) => (
+                  <KanbanColumn
+                    key={column.id}
+                    column={column}
+                    cards={column.cardIds.map((cardId) => board.cards[cardId])}
+                    onRename={handleRenameColumn}
+                    onAddCard={handleAddCard}
+                    onDeleteCard={handleDeleteCard}
+                  />
+                ))}
+              </section>
+              <DragOverlay>
+                {activeCard ? (
+                  <div className="w-[260px]">
+                    <KanbanCardPreview card={activeCard} />
+                  </div>
+                ) : null}
+              </DragOverlay>
+            </DndContext>
+          </div>
+          <AIChatSidebar
+            board={board}
+            boardId={boardId}
+            onBoardRefresh={handleBoardRefresh}
+            onError={setBoardError}
+          />
+        </div>
       </main>
     </div>
   );
