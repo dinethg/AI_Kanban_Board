@@ -1,6 +1,12 @@
 ## Project Management MVP
 
-This repo stitches together the Next.js Kanban frontend and FastAPI backend so you can run the single-board, AI-assisted planning MVP locally (i.e., Part 1-10 from `docs/PLAN.md`).
+### Background
+
+This project was created as part of understading AGENT.md driven vide-code to create a kanban board with an AI assistent that can drive the board. Behind the scenes the AI chat is driven by Open Router  to connect to openai/gpt-oss-120b. User sign in and persistence via SQLLite  is created.
+
+### Project
+
+This repo is a Next.js Kanban frontend and FastAPI backend so you can run the single-board, AI-assisted planning MVP locally (i.e., Part 1-10 from `docs/PLAN.md`).
 
 ### Tech stack
 
@@ -29,7 +35,7 @@ This repo stitches together the Next.js Kanban frontend and FastAPI backend so y
    ./.venv/bin/pip install fastapi uvicorn[standard] python-dotenv httpx pytest
    ```
 
-3. **Populate `.env`** (keep it out of git; already ignored) with your OpenRouter key.
+3. **Populate `.env`** with API key
 
 4. **Run backend tests (optional)**
    ```bash
